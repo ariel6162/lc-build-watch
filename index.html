@@ -11,11 +11,10 @@
   h1 { font-size:22px; margin:8px 0 2px; }
   .sub { color:#9aa0b0; font-size:13px; margin-bottom:16px; }
   .chip { display:inline-block; padding:6px 14px; border-radius:999px; font-weight:700; font-size:15px; color:#fff; }
-  .running { background:#2e7d32; } .done { background:#1565c0; } .restarting { background:#b26a00; } .err { background:#b3261e; } .stale { background:#5a5f70; }
+  .running { background:#2e7d32; } .done { background:#1565c0; } .restarting { background:#b26a00; } .err { background:#b3261e; }
   .age { margin-top:10px; font-size:13.5px; color:#c8cddb; }
   .age.old { color:#ffb74d; }
   .card { background:#1b1d26; border-radius:14px; padding:14px 16px; margin-top:14px; }
-  .msg { font-size:17px; margin:2px 0; }
   .counts { display:flex; gap:12px; margin-top:10px; }
   .num { flex:1; background:#14161d; border-radius:12px; padding:12px; text-align:center; }
   .num b { display:block; font-size:26px; }
@@ -23,31 +22,52 @@
   .updated { color:#9aa0b0; font-size:12px; margin-top:14px; }
   canvas { width:100%; height:90px; display:block; margin-top:6px; }
   .blink { animation:b 1.4s infinite; } @keyframes b { 50% { opacity:.45; } }
+  .keybox input { width:100%; box-sizing:border-box; padding:10px; border-radius:10px; border:1px solid #3a3f52; background:#14161d; color:#f2f2f2; font-size:14px; direction:ltr; text-align:left; }
+  .keybox button { margin-top:10px; width:100%; padding:11px; border:0; border-radius:10px; background:#3c5bb8; color:#fff; font-size:15px; font-weight:700; }
+  .hidden { display:none; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>ריצה חיה · מנהל לידים</h1>
   <div class="sub">בנייה אוטומטית של האפליקציה באנטי גראוויטי · עדכון סטטוס מהשרת כל ~15 דקות</div>
-  <span id="chip" class="chip running blink">מתחבר…</span>
-  <div id="age" class="age"></div>
-  <div class="card">
-    <div class="counts">
-      <div class="num"><b id="files">–</b><span>קבצים</span></div>
-      <div class="num"><b id="kt">–</b><span>קבצי קוטלין</span></div>
-      <div class="num"><b id="commits">–</b><span>קומיטים</span></div>
-      <div class="num"><b id="elapsed">–</b><span>זמן ריצה</span></div>
+
+  <div id="keycard" class="card keybox hidden">
+    <div class="msg">העמוד הזה מוצפן ומיועד לבעלים בלבד.</div>
+    <div class="sub">הדבק את מפתח הצפייה כדי לראות את הסטטוס החי:</div>
+    <input id="keyin" type="text" placeholder="מפתח צפייה" autocomplete="off">
+    <button id="keybtn">פתח צפייה</button>
+    <div id="keyerr" class="sub" style="color:#ef9a9a"></div>
+  </div>
+
+  <div id="main" class="hidden">
+    <span id="chip" class="chip running blink">מתחבר…</span>
+    <div id="age" class="age"></div>
+    <div class="card">
+      <div class="counts">
+        <div class="num"><b id="files">–</b><span>קבצים</span></div>
+        <div class="num"><b id="kt">–</b><span>קבצי קוטלין</span></div>
+        <div class="num"><b id="commits">–</b><span>קומיטים</span></div>
+        <div class="num"><b id="elapsed">–</b><span>זמן ריצה</span></div>
+      </div>
     </div>
+    <div class="card">
+      <div class="msg" style="font-size:14px;color:#9aa0b0">קבצים לאורך זמן</div>
+      <canvas id="chart" width="608" height="90"></canvas>
+    </div>
+    <div id="updated" class="updated"></div>
   </div>
-  <div class="card">
-    <div class="msg" style="font-size:14px;color:#9aa0b0">קבצים לאורך זמן</div>
-    <canvas id="chart" width="608" height="90"></canvas>
-  </div>
-  <div id="updated" class="updated"></div>
 </div>
 <script>
-const FEED = "status.json";
+const FEED = "status.enc.json";
 const hist = JSON.parse(localStorage.getItem("lchist") || "[]");
+let KEY = null;
+
+function b64uToBytes(s){
+  s = s.replace(/-/g,"+").replace(/_/g,"/");
+  while (s.length % 4) s += "=";
+  return Uint8Array.from(atob(s), c => c.charCodeAt(0));
+}
 function saveHist(){ try{ localStorage.setItem("lchist", JSON.stringify(hist.slice(-300))); }catch(e){} }
 function draw(){
   const c = document.getElementById("chart"), x = c.getContext("2d");
@@ -87,12 +107,19 @@ function renderAge(){
     el.className = "age";
   }
 }
+async function fetchStatus(){
+  const r = await fetch(FEED + "?ts=" + Date.now(), {cache:"no-store"});
+  const env = await r.json();
+  const raw = b64uToBytes(env.data);
+  const key = await crypto.subtle.importKey("raw", b64uToBytes(KEY), {name:"AES-GCM"}, false, ["decrypt"]);
+  const pt = await crypto.subtle.decrypt({name:"AES-GCM", iv: raw.slice(0,12)}, key, raw.slice(12));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
 async function poll(){
   try{
-    const r = await fetch(FEED + "?ts=" + Date.now(), {cache:"no-store"});
-    const last = await r.json();
-    const chip = document.getElementById("chip");
+    const last = await fetchStatus();
     lastPayload = last;
+    const chip = document.getElementById("chip");
     const st = last.status || "";
     chip.textContent = st === "running" ? "רצה" : st === "done" ? "הסתיימה" : st === "restarting" ? "מתחילה מחדש" : st;
     chip.className = "chip " + (st === "running" ? "running blink" : st === "done" ? "done" : st === "restarting" ? "restarting blink" : "err");
@@ -116,7 +143,27 @@ async function poll(){
     chip.textContent = "אין חיבור"; chip.className = "chip err";
   }
 }
-poll(); setInterval(poll, 30000); setInterval(renderAge, 15000);
+function start(){
+  document.getElementById("keycard").classList.add("hidden");
+  document.getElementById("main").classList.remove("hidden");
+  poll(); setInterval(poll, 30000); setInterval(renderAge, 15000);
+}
+async function init(){
+  const m = location.hash.match(/k=([A-Za-z0-9_-]{20,})/);
+  if (m) {
+    KEY = m[1];
+    try { await fetchStatus(); start(); return; }
+    catch(e) { document.getElementById("keyerr").textContent = "המפתח בקישור לא מתאים - בדוק שהקישור שלם."; }
+  }
+  document.getElementById("keycard").classList.remove("hidden");
+}
+document.getElementById("keybtn").onclick = () => {
+  const v = document.getElementById("keyin").value.trim();
+  if (v.length < 20) { document.getElementById("keyerr").textContent = "המפתח קצר מדי."; return; }
+  location.hash = "#k=" + v;
+  location.reload();
+};
+init();
 </script>
 </body>
 </html>
