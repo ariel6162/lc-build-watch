@@ -11,7 +11,9 @@
   h1 { font-size:22px; margin:8px 0 2px; }
   .sub { color:#9aa0b0; font-size:13px; margin-bottom:16px; }
   .chip { display:inline-block; padding:6px 14px; border-radius:999px; font-weight:700; font-size:15px; color:#fff; }
-  .running { background:#2e7d32; } .done { background:#1565c0; } .restarting { background:#b26a00; } .err { background:#b3261e; }
+  .running { background:#2e7d32; } .done { background:#1565c0; } .restarting { background:#b26a00; } .err { background:#b3261e; } .stale { background:#5a5f70; }
+  .age { margin-top:10px; font-size:13.5px; color:#c8cddb; }
+  .age.old { color:#ffb74d; }
   .card { background:#1b1d26; border-radius:14px; padding:14px 16px; margin-top:14px; }
   .msg { font-size:17px; margin:2px 0; }
   .counts { display:flex; gap:12px; margin-top:10px; }
@@ -27,12 +29,14 @@
 <body>
 <div class="wrap">
   <h1>ריצה חיה · מנהל לידים</h1>
-  <div class="sub">בנייה אוטומטית של האפליקציה באנטי גראוויטי · מתעדכן לבד כל 10 שניות</div>
+  <div class="sub">בנייה אוטומטית של האפליקציה באנטי גראוויטי · עדכון סטטוס מהשרת כל ~15 דקות</div>
   <span id="chip" class="chip running blink">מתחבר…</span>
+  <div id="age" class="age"></div>
   <div class="card"><div id="msg" class="msg">…</div>
     <div class="counts">
       <div class="num"><b id="files">–</b><span>קבצים</span></div>
       <div class="num"><b id="kt">–</b><span>קבצי קוטלין</span></div>
+      <div class="num"><b id="commits">–</b><span>קומיטים</span></div>
       <div class="num"><b id="elapsed">–</b><span>זמן ריצה</span></div>
     </div>
   </div>
@@ -59,6 +63,36 @@ function draw(){
   hist.forEach((p,i)=>{ const px = i/(hist.length-1)*(c.width-4)+2, py = c.height-4-(p[1]/max)*(c.height-10); i?x.lineTo(px,py):x.moveTo(px,py); });
   x.stroke();
 }
+function parseTs(s){
+  if (!s) return null;
+  const m = s.replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
+  const d = new Date(m);
+  return isNaN(d.getTime()) ? null : d;
+}
+function fmtAge(mins){
+  if (mins < 1) return "עכשיו";
+  if (mins === 1) return "לפני דקה";
+  if (mins === 2) return "לפני שתי דקות";
+  if (mins < 60) return "לפני " + mins + " דקות";
+  const h = Math.floor(mins/60), m = mins%60;
+  return "לפני " + h + " שעות" + (m ? " ו-" + m + " דקות" : "");
+}
+let lastPayload = null;
+function renderAge(){
+  if (!lastPayload) return;
+  const d = parseTs(lastPayload.updated_at);
+  if (!d) return;
+  const mins = Math.max(0, Math.round((Date.now()-d.getTime())/60000));
+  const el = document.getElementById("age");
+  let txt = "המידע " + fmtAge(mins) + " · עדכון סטטוס חדש כל ~15 דקות";
+  if (mins > 18 && (lastPayload.status === "running" || lastPayload.status === "restarting")) {
+    txt = "העדכון הבא מתעכב · המידע " + fmtAge(mins) + " · הריצה עצמה נמשכת ברקע";
+    el.className = "age old";
+  } else {
+    el.className = "age";
+  }
+  el.textContent = txt;
+}
 async function poll(){
   try{
     const r = await fetch(FEED, {cache:"no-store"});
@@ -70,16 +104,24 @@ async function poll(){
     }
     const chip = document.getElementById("chip");
     if (!last) { chip.textContent = "אין עדיין עדכונים"; chip.className = "chip err"; return; }
+    lastPayload = last;
     const st = last.status || "";
     chip.textContent = st === "running" ? "רצה" : st === "done" ? "הסתיימה" : st === "restarting" ? "מתחילה מחדש" : st;
     chip.className = "chip " + (st === "running" ? "running blink" : st === "done" ? "done" : st === "restarting" ? "restarting blink" : "err");
     document.getElementById("msg").textContent = last.message || "";
     document.getElementById("files").textContent = last.files ?? "–";
     document.getElementById("kt").textContent = last.kt_files ?? "–";
+    document.getElementById("commits").textContent = last.commits ?? "–";
     document.getElementById("recent").textContent = (last.recent || []).join("\n") || "—";
-    const start = new Date(last.started_at), mins = Math.max(0, Math.round((Date.now()-start.getTime())/60000));
-    document.getElementById("elapsed").textContent = mins >= 60 ? Math.floor(mins/60)+":"+String(mins%60).padStart(2,"0")+" שעות" : mins + " דק׳";
-    document.getElementById("updated").textContent = "עודכן לאחרונה: " + new Date().toLocaleTimeString("he-IL");
+    const start = parseTs(last.started_at);
+    if (start) {
+      const mins = Math.max(0, Math.round((Date.now()-start.getTime())/60000));
+      document.getElementById("elapsed").textContent = mins >= 60 ? Math.floor(mins/60)+":"+String(mins%60).padStart(2,"0")+" שעות" : mins + " דק׳";
+    } else {
+      document.getElementById("elapsed").textContent = "–";
+    }
+    document.getElementById("updated").textContent = "הדף נבדק: " + new Date().toLocaleTimeString("he-IL");
+    renderAge();
     const f = last.files|0;
     if (!hist.length || hist[hist.length-1][1] !== f) { hist.push([Date.now(), f]); saveHist(); }
     draw();
@@ -88,7 +130,7 @@ async function poll(){
     chip.textContent = "אין חיבור"; chip.className = "chip err";
   }
 }
-poll(); setInterval(poll, 10000);
+poll(); setInterval(poll, 10000); setInterval(renderAge, 15000);
 </script>
 </body>
 </html>
