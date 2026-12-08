@@ -20,7 +20,6 @@
   .num { flex:1; background:#14161d; border-radius:12px; padding:12px; text-align:center; }
   .num b { display:block; font-size:26px; }
   .num span { color:#9aa0b0; font-size:12px; }
-  .files { direction:ltr; text-align:left; font-family:ui-monospace,monospace; font-size:12.5px; color:#9aa0b0; white-space:pre-wrap; }
   .updated { color:#9aa0b0; font-size:12px; margin-top:14px; }
   canvas { width:100%; height:90px; display:block; margin-top:6px; }
   .blink { animation:b 1.4s infinite; } @keyframes b { 50% { opacity:.45; } }
@@ -32,7 +31,7 @@
   <div class="sub">בנייה אוטומטית של האפליקציה באנטי גראוויטי · עדכון סטטוס מהשרת כל ~15 דקות</div>
   <span id="chip" class="chip running blink">מתחבר…</span>
   <div id="age" class="age"></div>
-  <div class="card"><div id="msg" class="msg">…</div>
+  <div class="card">
     <div class="counts">
       <div class="num"><b id="files">–</b><span>קבצים</span></div>
       <div class="num"><b id="kt">–</b><span>קבצי קוטלין</span></div>
@@ -44,14 +43,10 @@
     <div class="msg" style="font-size:14px;color:#9aa0b0">קבצים לאורך זמן</div>
     <canvas id="chart" width="608" height="90"></canvas>
   </div>
-  <div class="card">
-    <div class="msg" style="font-size:14px;color:#9aa0b0">פעילות אחרונה</div>
-    <div id="recent" class="files">…</div>
-  </div>
   <div id="updated" class="updated"></div>
 </div>
 <script>
-const FEED = "https://ntfy.sh/agy-live-7b68b00d3be604f9/json?poll=1&since=24h";
+const FEED = "status.json";
 const hist = JSON.parse(localStorage.getItem("lchist") || "[]");
 function saveHist(){ try{ localStorage.setItem("lchist", JSON.stringify(hist.slice(-300))); }catch(e){} }
 function draw(){
@@ -84,35 +79,26 @@ function renderAge(){
   if (!d) return;
   const mins = Math.max(0, Math.round((Date.now()-d.getTime())/60000));
   const el = document.getElementById("age");
-  let txt = "המידע " + fmtAge(mins) + " · עדכון סטטוס חדש כל ~15 דקות";
   if (mins > 18 && (lastPayload.status === "running" || lastPayload.status === "restarting")) {
-    txt = "העדכון הבא מתעכב · המידע " + fmtAge(mins) + " · הריצה עצמה נמשכת ברקע";
+    el.textContent = "העדכון הבא מתעכב · המידע " + fmtAge(mins) + " · הריצה עצמה נמשכת ברקע";
     el.className = "age old";
   } else {
+    el.textContent = "המידע " + fmtAge(mins) + " · עדכון סטטוס חדש כל ~15 דקות";
     el.className = "age";
   }
-  el.textContent = txt;
 }
 async function poll(){
   try{
-    const r = await fetch(FEED, {cache:"no-store"});
-    const t = await r.text();
-    let last = null;
-    for (const line of t.split("\n")) {
-      if (!line.trim()) continue;
-      try { const ev = JSON.parse(line); if (ev.event === "message") last = JSON.parse(ev.message); } catch(e){}
-    }
+    const r = await fetch(FEED + "?ts=" + Date.now(), {cache:"no-store"});
+    const last = await r.json();
     const chip = document.getElementById("chip");
-    if (!last) { chip.textContent = "אין עדיין עדכונים"; chip.className = "chip err"; return; }
     lastPayload = last;
     const st = last.status || "";
     chip.textContent = st === "running" ? "רצה" : st === "done" ? "הסתיימה" : st === "restarting" ? "מתחילה מחדש" : st;
     chip.className = "chip " + (st === "running" ? "running blink" : st === "done" ? "done" : st === "restarting" ? "restarting blink" : "err");
-    document.getElementById("msg").textContent = last.message || "";
     document.getElementById("files").textContent = last.files ?? "–";
     document.getElementById("kt").textContent = last.kt_files ?? "–";
     document.getElementById("commits").textContent = last.commits ?? "–";
-    document.getElementById("recent").textContent = (last.recent || []).join("\n") || "—";
     const start = parseTs(last.started_at);
     if (start) {
       const mins = Math.max(0, Math.round((Date.now()-start.getTime())/60000));
@@ -130,7 +116,7 @@ async function poll(){
     chip.textContent = "אין חיבור"; chip.className = "chip err";
   }
 }
-poll(); setInterval(poll, 10000); setInterval(renderAge, 15000);
+poll(); setInterval(poll, 30000); setInterval(renderAge, 15000);
 </script>
 </body>
 </html>
