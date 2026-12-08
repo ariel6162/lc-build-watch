@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ריצה חיה · מנהל לידים</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:#0e0f13; color:#f2f2f2; }
+  .wrap { max-width:640px; margin:0 auto; padding:20px 16px 40px; }
+  h1 { font-size:22px; margin:8px 0 2px; }
+  .sub { color:#9aa0b0; font-size:13px; margin-bottom:16px; }
+  .chip { display:inline-block; padding:6px 14px; border-radius:999px; font-weight:700; font-size:15px; color:#fff; }
+  .running { background:#2e7d32; } .done { background:#1565c0; } .restarting { background:#b26a00; } .err { background:#b3261e; }
+  .card { background:#1b1d26; border-radius:14px; padding:14px 16px; margin-top:14px; }
+  .msg { font-size:17px; margin:2px 0; }
+  .counts { display:flex; gap:12px; margin-top:10px; }
+  .num { flex:1; background:#14161d; border-radius:12px; padding:12px; text-align:center; }
+  .num b { display:block; font-size:26px; }
+  .num span { color:#9aa0b0; font-size:12px; }
+  .files { direction:ltr; text-align:left; font-family:ui-monospace,monospace; font-size:12.5px; color:#9aa0b0; white-space:pre-wrap; }
+  .updated { color:#9aa0b0; font-size:12px; margin-top:14px; }
+  canvas { width:100%; height:90px; display:block; margin-top:6px; }
+  .blink { animation:b 1.4s infinite; } @keyframes b { 50% { opacity:.45; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ריצה חיה · מנהל לידים</h1>
+  <div class="sub">בנייה אוטומטית של האפליקציה באנטי גראוויטי · מתעדכן לבד כל 10 שניות</div>
+  <span id="chip" class="chip running blink">מתחבר…</span>
+  <div class="card"><div id="msg" class="msg">…</div>
+    <div class="counts">
+      <div class="num"><b id="files">–</b><span>קבצים</span></div>
+      <div class="num"><b id="kt">–</b><span>קבצי קוטלין</span></div>
+      <div class="num"><b id="elapsed">–</b><span>זמן ריצה</span></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="msg" style="font-size:14px;color:#9aa0b0">קבצים לאורך זמן</div>
+    <canvas id="chart" width="608" height="90"></canvas>
+  </div>
+  <div class="card">
+    <div class="msg" style="font-size:14px;color:#9aa0b0">פעילות אחרונה</div>
+    <div id="recent" class="files">…</div>
+  </div>
+  <div id="updated" class="updated"></div>
+</div>
+<script>
+const FEED = "https://ntfy.sh/agy-live-7b68b00d3be604f9/json?poll=1&since=24h";
+const hist = JSON.parse(localStorage.getItem("lchist") || "[]");
+function saveHist(){ try{ localStorage.setItem("lchist", JSON.stringify(hist.slice(-300))); }catch(e){} }
+function draw(){
+  const c = document.getElementById("chart"), x = c.getContext("2d");
+  x.clearRect(0,0,c.width,c.height);
+  if (hist.length < 2) return;
+  const max = Math.max(...hist.map(p=>p[1]), 10);
+  x.strokeStyle = "#3c5bb8"; x.lineWidth = 2; x.beginPath();
+  hist.forEach((p,i)=>{ const px = i/(hist.length-1)*(c.width-4)+2, py = c.height-4-(p[1]/max)*(c.height-10); i?x.lineTo(px,py):x.moveTo(px,py); });
+  x.stroke();
+}
+async function poll(){
+  try{
+    const r = await fetch(FEED, {cache:"no-store"});
+    const t = await r.text();
+    let last = null;
+    for (const line of t.split("\n")) {
+      if (!line.trim()) continue;
+      try { const ev = JSON.parse(line); if (ev.event === "message") last = JSON.parse(ev.message); } catch(e){}
+    }
+    const chip = document.getElementById("chip");
+    if (!last) { chip.textContent = "אין עדיין עדכונים"; chip.className = "chip err"; return; }
+    const st = last.status || "";
+    chip.textContent = st === "running" ? "רצה" : st === "done" ? "הסתיימה" : st === "restarting" ? "מתחילה מחדש" : st;
+    chip.className = "chip " + (st === "running" ? "running blink" : st === "done" ? "done" : st === "restarting" ? "restarting blink" : "err");
+    document.getElementById("msg").textContent = last.message || "";
+    document.getElementById("files").textContent = last.files ?? "–";
+    document.getElementById("kt").textContent = last.kt_files ?? "–";
+    document.getElementById("recent").textContent = (last.recent || []).join("\n") || "—";
+    const start = new Date(last.started_at), mins = Math.max(0, Math.round((Date.now()-start.getTime())/60000));
+    document.getElementById("elapsed").textContent = mins >= 60 ? Math.floor(mins/60)+":"+String(mins%60).padStart(2,"0")+" שעות" : mins + " דק׳";
+    document.getElementById("updated").textContent = "עודכן לאחרונה: " + new Date().toLocaleTimeString("he-IL");
+    const f = last.files|0;
+    if (!hist.length || hist[hist.length-1][1] !== f) { hist.push([Date.now(), f]); saveHist(); }
+    draw();
+  }catch(e){
+    const chip = document.getElementById("chip");
+    chip.textContent = "אין חיבור"; chip.className = "chip err";
+  }
+}
+poll(); setInterval(poll, 10000);
+</script>
+</body>
+</html>
